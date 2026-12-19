@@ -7,6 +7,7 @@ import { terminalFontSize, useChatAppearance } from "@/hooks/useChatAppearance";
 import { useI18n } from "@/hooks/useI18n";
 import { setTerminalTheme, useTerminalTheme } from "@/hooks/useTerminalTheme";
 import { subscribeFontPreferences } from "@/hooks/useFontPreferences";
+import { shortenPath } from "@/lib/display-path";
 import { readFontWeight } from "@/lib/font-preferences";
 import { createTerminalWriter, terminalRequest } from "@/lib/terminal-client";
 import { pageId, trackEventSource } from "@/lib/page-debug";
@@ -104,7 +105,11 @@ export function TerminalPanel({ tab, active, onNew, onRestart, onClosed, onClose
       fontSize: fontSizeRef.current,
       lineHeight: 1.25,
       scrollback: 8000,
-      screenReaderMode: true,
+      // Off on purpose: xterm's screen-reader mode drops text an IME commits as
+      // `insertText` (xtermjs/xterm.js#3679), and that is how a Chinese IME types its
+      // punctuation; characters that go through a composition arrive either way.
+      // Revisit when xterm fixes it (#5835, #6354).
+      screenReaderMode: false,
       disableStdin: true,
       theme: TERMINAL_XTERM_THEMES[themeRef.current],
     });
@@ -295,10 +300,8 @@ export function TerminalPanel({ tab, active, onNew, onRestart, onClosed, onClose
   return (
     <section className="terminal-panel" data-terminal-theme={theme} aria-label={t("terminal.title")}>
       <header className="terminal-panel-header">
-        <div className="terminal-panel-path">
-          <span className={`terminal-status-dot is-${status}`} title={t(`terminal.${status}`)} />
-          <span title={cwd}>{cwd}</span>
-        </div>
+        <span className="terminal-panel-path" title={cwd}><span>{shortenPath(cwd)}</span></span>
+        <span className={`terminal-status-dot is-${status}`} title={t(`terminal.${status}`)} />
         <div className="terminal-panel-actions">
           {status === "error" && (
             <button type="button" onClick={() => setReconnectKey((key) => key + 1)} disabled={Boolean(tab.closing)} title={t("terminal.reconnect")} aria-label={t("terminal.reconnect")}>

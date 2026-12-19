@@ -1,6 +1,6 @@
 {
   "name": "webpi",
-  "version": "0.22.2",
+  "version": "0.23.0",
   "description": "WebPi - out-of-the-box browser UI for the pi coding agent (downstream build of agegr/pi-web)",
   "homepage": "https://github.com/agegr/pi-web#readme",
   "repository": {
@@ -70,7 +70,7 @@
     "lint": "eslint .",
     "test:terminal": "node e2e/terminal.mjs",
     "test:e2e": "node e2e/run.mjs",
-    "test": "node --experimental-strip-types --test \"app/**/*.test.mjs\" \"components/**/*.test.mjs\" \"hooks/**/*.test.mjs\" \"lib/**/*.test.mjs\" \"public/**/*.test.mjs\"",
+    "test": "node --experimental-strip-types --test \"app/**/*.test.mjs\" \"components/**/*.test.mjs\" \"hooks/**/*.test.mjs\" \"lib/**/*.test.mjs\" \"packaging/**/*.test.mjs\" \"public/**/*.test.mjs\"",
     "release": "npm version patch -m \"Release v%s\"",
     "desktop:dist:win": "electron-builder --win",
     "desktop:dist:linux": "electron-builder --linux",
@@ -92,6 +92,7 @@
     "js-yaml": "^5.2.3",
     "next": "16.5.1",
     "node-pty": "1.2.0-beta.15",
+    "parse5": "^7.3.0",
     "proper-lockfile": "4.1.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
@@ -116,8 +117,9 @@
     "electron-builder": "^26.15.3",
     "eslint": "^9",
     "eslint-config-next": "16.5.1",
+    "get-east-asian-width": "^1.6.0",
     "jiti": "^2.7.0",
-    "katex": "^0.16.47",
+    "katex": "^0.19.1",
     "mammoth": "^1.12.0",
     "mermaid": "^11.16.1",
     "playwright": "^1.62.1",
@@ -239,5 +241,8 @@
   "author": {
     "name": "WebPi",
     "email": "webpi@users.noreply.github.com"
+  },
+  "overrides": {
+    "katex": "$katex"
   }
 }
