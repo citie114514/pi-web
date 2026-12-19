@@ -20,7 +20,7 @@ const { getHelpText, parseCommandLine } = require("./pi-web-options");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { getNextNodeArgs } = require("./pi-web-node-args");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { wireChildProcessLifecycle } = require("./process-lifecycle");
+const { ignoreClosedOutput, wireChildProcessLifecycle } = require("./process-lifecycle");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { rotatePreviewSecrets, getRotationWarning } = require("./rotate-preview-secrets");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -89,6 +89,7 @@ function exitWhenIdle(code) {
  * three agree, so change them together.
  */
 async function startServer({ port, hostname, openBrowser }) {
+  ignoreClosedOutput();
   const pkgDir = path.join(__dirname, "..");
   const nextDir = path.join(pkgDir, ".next");
 
@@ -181,10 +182,13 @@ async function startServer({ port, hostname, openBrowser }) {
     .filter(Boolean)
     .join(" ");
 
+  // Nothing is sent over the IPC channel: the OS closes it however this
+  // launcher ends, SIGKILL included, and the server then shuts itself down
+  // instead of running on with nobody to stop it (lib/server-process.ts).
   const child = spawn(process.execPath, getNextNodeArgs(nextBin, nextArgs), {
     cwd: pkgDir,
-    stdio: ["inherit", "pipe", "inherit"],
-    env: { ...process.env, PI_WEB_HOSTNAME: hostname, NODE_OPTIONS: nodeOptions },
+    stdio: ["inherit", "pipe", "inherit", "ipc"],
+    env: { ...process.env, PI_WEB_HOSTNAME: hostname, PI_WEB_LAUNCHER_IPC: "1", NODE_OPTIONS: nodeOptions },
   });
   wireChildProcessLifecycle(child);
 

@@ -4,7 +4,7 @@ import typescript from "eslint-config-next/typescript";
 const eslintConfig = [
   // demo/ is a separate Next.js project with its own lint config; release/ holds
   // electron-builder output (a copy of the whole app tree).
-  { ignores: ["demo/**", "release/**"] },
+  { ignores: ["demo/**", "release/**", ".claude/**"] },
   ...coreWebVitals,
   ...typescript,
   {
@@ -25,6 +25,13 @@ const eslintConfig = [
       // can't be preserved by the compiler. Same reasoning as the three above.
       "react-hooks/preserve-manual-memoization": "off",
     },
+  },
+  {
+    // A promise returned inside try / catch / finally settles after the block has
+    // run its finally or left its catch: `return await` keeps it inside (#1914).
+    files: ["**/*.ts", "**/*.tsx"],
+    languageOptions: { parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname } },
+    rules: { "@typescript-eslint/return-await": ["error", "in-try-catch"] },
   },
 ];
 

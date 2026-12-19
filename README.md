@@ -31,7 +31,7 @@ WebPi is a downstream build of [pi-web](https://github.com/agegr/pi-web): the ap
 - **Project file tools**: browse and upload files, inspect Git diffs, and preview source, Markdown, images, audio, PDFs, and DOCX files with automatic refresh.
 - **Git worktrees**: switch checkouts from the sidebar while keeping sessions from the same repository grouped together.
 - **Web-based configuration**: manage provider login and API keys, models, model tests, plugin packages, and skills without leaving WebPi.
-- **English, Simplified Chinese, and Traditional Chinese UI**: WebPi follows the browser language initially. Change it under Settings → General → Language.
+- **English, Simplified Chinese, Traditional Chinese, and Korean UI**: WebPi follows the browser language initially. Change it under Settings → General → Language.
 
 ## Quick Start
 

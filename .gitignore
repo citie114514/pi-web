@@ -48,3 +48,8 @@ yarn-error.log*
 next-env.d.ts
 .factory
 e2e_*.mjs
+
+# Test artifacts: a Windows temp path mangled into a repo-relative file name by
+# a shell that dropped the drive letter. Never source; ignore so a stray one
+# cannot be committed by `git add -A`.
+*command-ran*
