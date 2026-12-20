@@ -4,11 +4,7 @@
 
 **WebPi Desktop is the desktop client for the [pi coding agent](https://github.com/earendil-works/pi), built on WebPi.** It is a normal desktop window with a tray icon: starting the app starts the service, quitting it stops the service, and it needs **no Node.js installation**. It reads the same configuration, credential, and session files as pi — a conversation started in the terminal opens in the app, and one started in the app is still there in the terminal.
 
-<<<<<<< HEAD
 ![WebPi Desktop start screen: session sidebar, Get Started panel, and the Models, Skills and Settings entries](./docs/screenshot.png)
-=======
-<a href="https://agegr.github.io/pi-web/"><img src="https://raw.githubusercontent.com/agegr/pi-web/main/docs/website.svg" height="56" alt="Pi Web website: agegr.github.io/pi-web"></a>
->>>>>>> upstream/main
 
 Two things live in this repository, sharing one pi data directory (sessions and credentials stay in `~/.pi/agent`):
 
