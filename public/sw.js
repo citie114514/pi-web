@@ -11,7 +11,15 @@ const PRECACHE_URLS = [
 // A reachable port backed by a dead upstream accepts the connection and then
 // never answers: fetch() neither resolves nor rejects, so the navigation hangs
 // forever instead of falling back to offline.html. Bound every network wait.
-const NAVIGATION_TIMEOUT_MS = 8000;
+//
+// The navigation budget is generous on purpose. The server is on this machine,
+// but a cold start (Electron spawns `next start`, which imports the pi SDK and
+// reads the agent directory before it can answer) can legitimately take longer
+// than a few seconds. Timing that out showed the "WebPi is offline" page to a
+// server that was merely still starting — the user saw offline, then the same
+// window loaded fine. A real offline state still ends in the fallback; it just
+// takes longer to declare.
+const NAVIGATION_TIMEOUT_MS = 30000;
 const ASSET_TIMEOUT_MS = 8000;
 
 self.addEventListener("install", (event) => {
@@ -53,12 +61,7 @@ self.addEventListener("fetch", (event) => {
   if (url.pathname === "/manifest.webmanifest") return;
 
   if (request.mode === "navigate") {
-    event.respondWith(
-      fetchWithTimeout(request, NAVIGATION_TIMEOUT_MS).catch(async () => {
-        const fallback = await caches.match(OFFLINE_URL);
-        return fallback ?? Response.error();
-      }),
-    );
+    event.respondWith(respondToNavigation(request));
     return;
   }
 
@@ -170,11 +173,48 @@ async function focusOrOpenWindow(targetUrl) {
  * streams a long body — Next.js streams SSR output — is never cut off
  * mid-stream.
  */
-async function fetchWithTimeout(request, timeoutMs) {
+/**
+ * Answer a page navigation.
+ *
+ * A timeout alone is not proof the server is down: a cold start can outlast the
+ * budget, and a request that times out while the server is still coming up must
+ * not be answered with the offline page. So after the timeout the server is
+ * probed for a moment; only a probe that also fails counts as offline.
+ */
+async function respondToNavigation(request) {
+  try {
+    return await fetchWithTimeout(request, NAVIGATION_TIMEOUT_MS);
+  } catch {
+    if (await isServerReachable()) {
+      // It answered, so it was merely slow. Let the browser retry rather than
+      // hand back a page that says "offline".
+      return Response.error();
+    }
+    const fallback = await caches.match(OFFLINE_URL);
+    return fallback ?? Response.error();
+  }
+}
+
+/**
+ * Probe the server with a cheap, uncached request.
+ *
+ * `cache: "no-store"` keeps the probe from being answered by a cached shell,
+ * and the short timeout keeps a real outage from stalling the fallback.
+ */
+async function isServerReachable() {
+  try {
+    const response = await fetchWithTimeout("/manifest.webmanifest", 3000, "no-store");
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function fetchWithTimeout(request, timeoutMs, cache) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetch(request, { signal: controller.signal });
+    return await fetch(request, cache ? { signal: controller.signal, cache } : { signal: controller.signal });
   } finally {
     clearTimeout(timer);
   }

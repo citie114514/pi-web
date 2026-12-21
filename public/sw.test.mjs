@@ -297,7 +297,7 @@ function installHungNetwork() {
  */
 const flushMicrotasks = () => new Promise((resolve) => setImmediate(resolve));
 
-test("a stalled navigation falls back to offline.html", async () => {
+test("a stalled navigation falls back to offline.html once the server is confirmed gone", async () => {
   installOfflineStub();
   const wasAborted = installHungNetwork();
 
@@ -305,11 +305,45 @@ test("a stalled navigation falls back to offline.html", async () => {
   try {
     const { pending } = dispatchFetch("https://pi.test/", { mode: "navigate" });
     await flushMicrotasks();
-    mock.timers.tick(8000);
+    // The navigation budget, then the reachability probe, both of which hang.
+    mock.timers.tick(30000);
+    await flushMicrotasks();
+    mock.timers.tick(3000);
     const response = await pending;
 
     assert.equal(wasAborted(), true, "a hung upstream must be aborted, not awaited forever");
     assert.match(await response.text(), /Pi Web is offline/);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("a slow server that answers the probe is not reported as offline", async () => {
+  // The regression this guards: a cold start can outlast the navigation budget
+  // while the server is still coming up. Answering with offline.html made a
+  // healthy server look offline, then the same window loaded fine.
+  installOfflineStub();
+  globalThis.fetch = async (request, init) => {
+    const url = typeof request === "string" ? request : request.url;
+    if (String(url).endsWith("/manifest.webmanifest")) {
+      return new Response("{}", { status: 200, headers: { "Content-Type": "application/manifest+json" } });
+    }
+    // The navigation itself never answers; only the probe does.
+    return new Promise((_resolve, reject) => {
+      init.signal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+    });
+  };
+
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const { pending } = dispatchFetch("https://pi.test/", { mode: "navigate" });
+    await flushMicrotasks();
+    mock.timers.tick(30000);
+    await flushMicrotasks();
+    const response = await pending;
+
+    // A network error makes the browser retry instead of rendering "offline".
+    assert.equal(response.type, "error", "a reachable server must not yield the offline page");
   } finally {
     mock.timers.reset();
   }

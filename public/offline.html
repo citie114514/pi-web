@@ -75,9 +75,36 @@
   <body>
     <main>
       <img src="/icons/icon-192.png" alt="" />
-      <h1>WebPi is offline</h1>
-      <p>Reconnect to the local WebPi server, then try again.</p>
-      <button type="button" onclick="location.reload()">Try again</button>
+      <h1 id="title">WebPi is offline</h1>
+      <p id="detail">Reconnect to the local WebPi server, then try again.</p>
+      <button type="button" id="retry" onclick="location.reload()">Try again</button>
     </main>
+    <script>
+      // The app speaks the browser's language elsewhere, so this page does too.
+      // It also says the server may simply still be starting: a cold start can
+      // outlast the navigation budget, and "offline" was misleading then.
+      (function () {
+        var text = {
+          en: ["WebPi is offline", "If WebPi is still starting, wait a moment and try again. Otherwise check that the local server is running.", "Try again"],
+          "zh-CN": ["WebPi 当前离线", "如果 WebPi 仍在启动，请稍等一下再试。否则请确认本地服务正在运行。", "重试"],
+          "zh-TW": ["WebPi 目前離線", "如果 WebPi 仍在啟動，請稍候再試。否則請確認本機服務正在執行。", "重試"],
+          ko: ["WebPi이 오프라인입니다", "WebPi가 아직 시작 중이라면 잠시 후 다시 시도하세요. 그렇지 않으면 로컬 서버가 실행 중인지 확인하세요.", "다시 시도"]
+        };
+        var lang = (navigator.language || "en").toLowerCase();
+        var key = lang.indexOf("zh-tw") === 0 || lang.indexOf("zh-hk") === 0 || lang.indexOf("zh-hant") === 0
+          ? "zh-TW"
+          : lang.indexOf("zh") === 0
+            ? "zh-CN"
+            : lang.indexOf("ko") === 0
+              ? "ko"
+              : "en";
+        var t = text[key];
+        document.getElementById("title").textContent = t[0];
+        document.getElementById("detail").textContent = t[1];
+        document.getElementById("retry").textContent = t[2];
+        document.title = t[0];
+        document.documentElement.lang = key === "en" ? "en" : key;
+      })();
+    </script>
   </body>
 </html>
