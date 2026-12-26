@@ -15,6 +15,7 @@ import { invalidateModelsCache } from "./models-cache";
 import { invalidateModelRuntimeWithExtensions } from "./model-runtime";
 import { findDeferredModel } from "./deferred-provider-models";
 import { isBlockingExtensionUiRequest } from "./extension-ui-queue";
+import { liveOutputPreview } from "./message-display";
 import { createProjectCommandBashOperations } from "./project-command-env";
 import {
   cacheSessionPath,
@@ -49,6 +50,7 @@ import { readSessionToolSelection } from "./session-tool-selection";
 import { isThinkingLevel } from "./thinking-levels";
 import { ExtensionUiHost } from "./extension-ui-host";
 import { recordSessionClosed } from "./rpc-session-lifecycle";
+import { isRecord } from "./is-record";
 
 // AgentSessionWrapper: one pi AgentSession as pi-web runs it (commands, events,
 // extension UI, idle shutdown). lib/rpc-manager.ts keeps the registry of live
@@ -199,7 +201,7 @@ export function chatOnlyExtensionModelError(provider: string, modelId: string): 
 
 export const MCP_WAIT_STOPPED_MESSAGE = "Stopped while MCP servers were connecting; the message was not sent.";
 
-/** A running `!` command's output tail sent to the page (UTF-16 units), and how often (createBashOutputSnapshots). */
+/** A running `!` command's output tail kept for the page (UTF-16 units), and how often its last lines go out (createBashOutputSnapshots). */
 const BASH_OUTPUT_TAIL_CHARS = 16 * 1024;
 const BASH_OUTPUT_INTERVAL_MS = 150;
 
@@ -616,9 +618,9 @@ export class AgentSessionWrapper {
 
   /**
    * A running `!` command's output for the page, as pi's TUI draws it while it runs:
-   * the tail (`BASH_OUTPUT_TAIL_CHARS`) at most every `BASH_OUTPUT_INTERVAL_MS`, as
-   * `bash_output` snapshots a later one replaces, never pi's per-chunk deltas, which a
-   * command printing megabytes would pile up in a slow stream.
+   * the lines the page shows (`liveOutputPreview()` of the last `BASH_OUTPUT_TAIL_CHARS`) at
+   * most every `BASH_OUTPUT_INTERVAL_MS`, as `bash_output` snapshots a later one replaces,
+   * never pi's per-chunk deltas, which a command printing megabytes would pile up in a slow stream.
    */
   private createBashOutputSnapshots(command: string): { onChunk: (chunk: string) => void; stop: () => void } {
     let tail = "";
@@ -631,7 +633,7 @@ export class AgentSessionWrapper {
         if (timer) return;
         timer = setTimeout(() => {
           timer = null;
-          this.emitPiWeb({ type: "bash_output", command, output: tail });
+          this.emitPiWeb({ type: "bash_output", command, output: liveOutputPreview(tail) });
         }, BASH_OUTPUT_INTERVAL_MS);
       },
       stop: () => {
@@ -804,7 +806,7 @@ export class AgentSessionWrapper {
           : liveEvent.type === "agent_settled" ? this.withSubagentsActive(this.withRunFailed(liveEvent))
             : liveEvent,
       );
-      if (event.type === "message_end") this.announceUserMessageEntry(event.message);
+      if (event.type === "message_end") this.announceMessageEntry(event.message);
       if (event.type === "agent_settled") this.notifyAgentRunCompleteIfIdle();
       this.checkExtensionShutdown();
     });
@@ -817,19 +819,23 @@ export class AgentSessionWrapper {
    * same synchronous step, and announces the id to no one; the chat's "New session" on that
    * message needs it before the run's end reads the file (#1746). The entry holds the very
    * message object the event carried. `timestamp` is the message's, for the page to match it.
+   * `tool_result_entry` does the same for a tool result with images: a page that left their
+   * data off its stream loads them by this id.
    */
-  private announceUserMessageEntry(message: unknown): void {
-    if (this.listeners.size === 0 || (message as { role?: unknown } | undefined)?.role !== "user") return;
+  private announceMessageEntry(message: unknown): void {
+    if (this.listeners.size === 0 || !isRecord(message)) return;
+    const { role, toolCallId, content } = message;
+    const imageResult = role === "toolResult" && typeof toolCallId === "string"
+      && Array.isArray(content) && content.some((block) => isRecord(block) && block.type === "image");
+    if (role !== "user" && !imageResult) return;
     queueMicrotask(() => {
       const branch = this.inner.sessionManager.getBranch();
       for (let i = branch.length - 1; i >= 0; i--) {
         const entry = branch[i];
         if (entry.type !== "message" || (entry as SessionMessageEntry).message !== message) continue;
-        this.emitPiWeb({
-          type: "user_message_entry",
-          entryId: entry.id,
-          timestamp: (message as { timestamp?: unknown }).timestamp,
-        });
+        this.emitPiWeb(imageResult
+          ? { type: "tool_result_entry", entryId: entry.id, toolCallId }
+          : { type: "user_message_entry", entryId: entry.id, timestamp: message.timestamp });
         return;
       }
     });
@@ -2272,7 +2278,8 @@ export class AgentSessionWrapper {
     const forkedPath = sourceManager.createBranchedSession(entryId);
     if (!forkedPath) throw new Error("Failed to create forked session");
 
-    const newSessionId = SessionManager.open(forkedPath, sessionDir).getSessionId();
+    // The manager that wrote the copy is on it now; opening the file again would parse all of it for the id.
+    const newSessionId = sourceManager.getSessionId();
     cacheSessionPath(newSessionId, forkedPath);
     invalidateSessionListCache();
     return { cancelled: false, newSessionId };
@@ -2308,7 +2315,8 @@ export class AgentSessionWrapper {
       const clonedPath = sourceManager.createBranchedSession(leafId);
       if (!clonedPath || !existsSync(clonedPath)) throw new Error("Failed to clone current session branch");
 
-      const newSessionId = SessionManager.open(clonedPath, sessionDir).getSessionId();
+      // As fork_branch: the manager that wrote the copy knows its id.
+      const newSessionId = sourceManager.getSessionId();
       cacheSessionPath(newSessionId, clonedPath);
       invalidateSessionListCache();
       await this.shutdownAfterSessionReplacement("clone");

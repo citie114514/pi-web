@@ -39,7 +39,7 @@ import { pageStreamLabel, registerPageStream } from "@/lib/page-stream-registry"
 import { frameAncestorsDirective } from "@/lib/frame-ancestors";
 import { streamFile } from "@/lib/file-stream-response";
 import { grantHtmlPreview, htmlPreviewRoot, htmlPreviewUrl } from "@/lib/html-preview";
-import { EXT_TO_LANGUAGE } from "@/lib/file-languages";
+import { languageOfFile } from "@/lib/file-languages";
 import { errorMessage } from "@/lib/errors";
 import { createDirectory, deleteEntry, FileManageError, moveEntry, resolveManagedDirectory } from "@/lib/file-manage";
 import { MAX_TEXT_EDIT_REQUEST_BYTES, TextEditError } from "@/lib/text-edit";
@@ -54,16 +54,6 @@ const MAX_UPLOAD_TOTAL_BYTES = 100 * 1024 * 1024;
 // Multipart boundaries and headers are not file bytes, but must be bounded too.
 // A folder adds a part per file for its path, so thousands of files need room.
 const MAX_UPLOAD_REQUEST_BYTES = MAX_UPLOAD_TOTAL_BYTES + 16 * 1024 * 1024;
-
-function getLanguage(filePath: string): string {
-  const base = path.basename(filePath).toLowerCase();
-  // Special full-name matches
-  if (base === "dockerfile" || base.startsWith("dockerfile.")) return "dockerfile";
-  if (base === ".env" || base.startsWith(".env.")) return "bash";
-  if (base === "makefile" || base === "gnumakefile") return "makefile";
-  const ext = base.split(".").pop() ?? "";
-  return EXT_TO_LANGUAGE[ext] ?? "text";
-}
 
 function parseFileRequestType(value: string): FileRequestType | null {
   return FILE_REQUEST_TYPE_SET.has(value) ? (value as FileRequestType) : null;
@@ -449,7 +439,7 @@ export async function GET(
       if (allowedBySessionReference) {
         return NextResponse.json({ error: "Access denied" }, { status: 403 });
       }
-      if (!stat?.isFile() || getLanguage(filePath) !== "html") {
+      if (!stat?.isFile() || languageOfFile(filePath) !== "html") {
         return NextResponse.json({ error: "Not an HTML file" }, { status: 400 });
       }
       const realFile = fs.realpathSync(filePath);
@@ -471,19 +461,19 @@ export async function GET(
         if (stat.size > IMAGE_PREVIEW_MAX_BYTES) {
           return NextResponse.json({ error: "Image too large (>10MB)" }, { status: 413 });
         }
-        return streamFile(filePath, stat, imageMime, request.headers.get("range"));
+        return streamFile(filePath, stat, imageMime, request.headers);
       }
       const audioMime = getAudioMime(filePath);
       if (audioMime) {
-        return streamFile(filePath, stat, audioMime, request.headers.get("range"));
+        return streamFile(filePath, stat, audioMime, request.headers);
       }
       const videoMime = getVideoMime(filePath);
       if (videoMime) {
-        return streamFile(filePath, stat, videoMime, request.headers.get("range"));
+        return streamFile(filePath, stat, videoMime, request.headers);
       }
       const documentMime = getDocumentMime(filePath);
       if (documentMime) {
-        return streamFile(filePath, stat, documentMime, request.headers.get("range"));
+        return streamFile(filePath, stat, documentMime, request.headers);
       }
       const rawOffset = request.nextUrl.searchParams.get("offset");
       if (rawOffset !== null && !/^\d+$/.test(rawOffset)) {
@@ -494,7 +484,7 @@ export async function GET(
         return NextResponse.json({ error: "Invalid text preview offset" }, { status: 400 });
       }
       const chunk = readTextPreviewChunk(filePath, stat.size, offset);
-      const language = getLanguage(filePath);
+      const language = languageOfFile(filePath);
       // Editing goes through the explorer's write checks: a file only a
       // session referenced, a link, or one inside .git is shown but not edited.
       if (chunk.edit?.editable && !isEditableFile(filePath, allowedRoots)) {
@@ -508,7 +498,7 @@ export async function GET(
         return NextResponse.json({ error: "Not a file" }, { status: 400 });
       }
       const mime = getImageMime(filePath) || getAudioMime(filePath) || getVideoMime(filePath) || getDocumentMime(filePath) || "application/octet-stream";
-      return streamFile(filePath, stat, mime, request.headers.get("range"), true);
+      return streamFile(filePath, stat, mime, request.headers, true);
     }
 
     if (type === "meta") {
@@ -523,7 +513,7 @@ export async function GET(
         size: stat.size,
         // The watch's `change` events carry the same pair (lib/file-version.ts).
         mtime: stat.mtime.toISOString(),
-        language: getLanguage(filePath),
+        language: languageOfFile(filePath),
         mime: imageMime || audioMime || videoMime || documentMime || "text/plain",
         previewKind: documentPreviewKind(filePath),
       });
