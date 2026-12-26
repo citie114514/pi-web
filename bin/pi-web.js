@@ -28,7 +28,7 @@ const { openInBrowser, openWhenServing } = require("./browser-opener");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { createRunRecordTracker, getOpenUrl, getRunDir } = require("./run-records");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { checkStartPort, getPackageVersion, runCommand } = require("./pi-web-commands");
+const { getPackageVersion, runCommand } = require("./pi-web-commands");
 // WebPi addition: startup port selection, run before Next.js is spawned.
 // See docs/webpi.md and lib/port-selection.test.mjs.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -111,21 +111,12 @@ async function startServer({ port, hostname, openBrowser }) {
   const loopbackHostnames = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
   const passwordEnabled = Boolean(process.env.PI_WEB_PASSWORD);
 
-  if (!fs.existsSync(nextDir)) {
-    console.error("Build artifacts not found. Please report this issue.");
-    process.exit(1);
-  }
-
   // WebPi addition: a port that already serves this app is reported instead of
-  // starting a second instance. Upstream's checkStartPort covers the "another
-  // program holds it" case; resolveStartPort additionally skips ports Next
-  // itself refuses and ports a dead process left locked.
+  // starting a second instance, and a port owned by another program is skipped.
+  // Upstream v0.25 turned the busy-port case into an error (checkStartPort);
+  // this fork keeps the documented skip, so the check below runs before the
+  // build-artifact test and never replaces the readiness contract line.
   const targetPort = port === "0" ? await findFreePort(hostname) : port;
-  const blocked = await checkStartPort({ port: targetPort, hostname, openBrowser }).catch(() => null);
-  if (blocked !== null) {
-    exitWhenIdle(blocked);
-    return;
-  }
   let resolved;
   try {
     resolved = await resolveStartPort({ host: hostname, port: targetPort });
@@ -154,6 +145,11 @@ async function startServer({ port, hostname, openBrowser }) {
 
   if (resolved.port !== targetPort) {
     console.warn(`Port ${targetPort} is in use; starting WebPi on ${resolved.port} instead.`);
+  }
+
+  if (!fs.existsSync(nextDir)) {
+    console.error("Build artifacts not found. Please report this issue.");
+    process.exit(1);
   }
 
   // Fail closed even on loopback: Next caches these files at startup, and a
