@@ -1,6 +1,6 @@
 {
   "name": "webpi",
-  "version": "0.24.0",
+  "version": "0.25.0",
   "description": "WebPi - out-of-the-box browser UI for the pi coding agent (downstream build of agegr/pi-web)",
   "homepage": "https://github.com/agegr/pi-web#readme",
   "repository": {
@@ -68,8 +68,8 @@
     "dev": "next dev -H 127.0.0.1 -p 30141",
     "dev:lan": "next dev -H 0.0.0.0 -p 30141",
     "build": "next build --webpack",
-    "start": "next start -H 127.0.0.1 -p 30141",
-    "start:lan": "next start -H 0.0.0.0 -p 30141",
+    "start": "node bin/rotate-preview-secrets.js && next start -H 127.0.0.1 -p 30141",
+    "start:lan": "node bin/rotate-preview-secrets.js && next start -H 0.0.0.0 -p 30141",
     "lint": "eslint .",
     "test:terminal": "node e2e/terminal.mjs",
     "test:e2e": "node e2e/run.mjs",

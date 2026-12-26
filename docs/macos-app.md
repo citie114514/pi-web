@@ -31,11 +31,12 @@ If macOS says Pi Web **is damaged**, the download is incomplete. Download it aga
 ## Using It
 
 - Pi Web opens in your default browser. The first start takes up to half a minute, the next ones about a second.
-- The app has no window and no Dock icon. It lives in the menu bar as **π**: Open Pi Web, Show Server Log, Port, Quit Pi Web. If you installed Pi Web as an app from the browser (PWA), that is the one Pi Web icon in the Dock.
+- The app has no window and no Dock icon. It lives in the menu bar as **π**: Open Pi Web, Show Server Log, Port, Start at Login, the version, Check for Updates, Quit Pi Web. If you installed Pi Web as an app from the browser (PWA), that is the one Pi Web icon in the Dock.
 - Open Pi Web.app again while it runs and it opens the page. This also works when the menu bar hides the π.
 - Quit from the π menu stops the server.
 - If its port is already taken, most often by a Pi Web started with `npx` or `pi-web`, the app offers to open what runs there or to use another port.
 - **Port: 30141…** in the π menu changes the port. Pi Web restarts at the new address; bookmarks, an installed web app (PWA) and what the browser keeps for Pi Web, such as the theme, stay with the old one.
+- **Start at Login** in the π menu starts Pi Web each time you log in, without opening the page: choose Open Pi Web in the π menu when you need it. macOS lists it under System Settings → General → Login Items, where you can turn it off too. After a restart, Pi Web answers only once you have logged in.
 - Menus follow the macOS language: English, Simplified and Traditional Chinese, Korean and Russian.
 
 Pi Web.app reads and writes the same `~/.pi/agent` as the `pi` CLI and the npm version of Pi Web: sessions, settings, models and plugins are shared.
@@ -50,7 +51,9 @@ Anyone on that network who has the password can run commands on this Mac, and th
 
 ## Updates
 
-When a new version is released, a red dot appears on the π in the menu bar, and the π menu shows **Update to <version>…**. The dot goes once you open the menu; the item stays until you update. Updating downloads the new app, checks it, restarts Pi Web (running sessions stop) and keeps the pages you have open. The app must be in a folder you can write to, such as Applications: one opened straight from Downloads cannot replace itself, and says so.
+When a new version is released, a red dot appears on the π in the menu bar, and **Check for Updates…** in the π menu becomes **Update to <version>…**. The dot goes once you open the menu; the item stays until you update. Updating downloads the new app, checks it, restarts Pi Web (running sessions stop) and keeps the pages you have open. The app must be in a folder you can write to, such as Applications: one opened straight from Downloads cannot replace itself, and says so.
+
+Pi Web looks for a new version when it starts and once a day; **Check for Updates…** looks right away. The version above it opens the [releases page](https://github.com/agegr/pi-web/releases), with what changed in each version.
 
 ## Files
 

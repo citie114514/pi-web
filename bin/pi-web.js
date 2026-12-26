@@ -22,15 +22,15 @@ const { getNextNodeArgs } = require("./pi-web-node-args");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { ignoreClosedOutput, wireChildProcessLifecycle } = require("./process-lifecycle");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { rotatePreviewSecrets, getRotationWarning } = require("./rotate-preview-secrets");
+const { preparePreviewSecrets } = require("./rotate-preview-secrets");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { openInBrowser, openWhenServing } = require("./browser-opener");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { createRunRecordTracker, getOpenUrl, getRunDir } = require("./run-records");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { getPackageVersion, runCommand } = require("./pi-web-commands");
-// WebPi addition: startup port selection. See docs/webpi.md and
-// lib/port-selection.test.mjs.
+const { checkStartPort, getPackageVersion, runCommand } = require("./pi-web-commands");
+// WebPi addition: startup port selection, run before Next.js is spawned.
+// See docs/webpi.md and lib/port-selection.test.mjs.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { findFreePort, resolveStartPort, MAX_PORT_ATTEMPTS } = require("./port-selection");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -116,21 +116,31 @@ async function startServer({ port, hostname, openBrowser }) {
     process.exit(1);
   }
 
-  // WebPi addition: resolve the port before anything is spawned.
+  // WebPi addition: a port that already serves this app is reported instead of
+  // starting a second instance. Upstream's checkStartPort covers the "another
+  // program holds it" case; resolveStartPort additionally skips ports Next
+  // itself refuses and ports a dead process left locked.
   const targetPort = port === "0" ? await findFreePort(hostname) : port;
+  const blocked = await checkStartPort({ port: targetPort, hostname, openBrowser }).catch(() => null);
+  if (blocked !== null) {
+    exitWhenIdle(blocked);
+    return;
+  }
   let resolved;
   try {
     resolved = await resolveStartPort({ host: hostname, port: targetPort });
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
-    process.exit(1);
+    exitWhenIdle(1);
+    return;
   }
 
   if (!resolved) {
     console.error(
       `No usable port found after ${MAX_PORT_ATTEMPTS} attempts starting at ${targetPort}. Stop the process using it, or pass --port <port> where <port> is a free port Next.js also accepts.`,
     );
-    process.exit(1);
+    exitWhenIdle(1);
+    return;
   }
 
   const url = getOpenUrl(hostname, resolved.port);
@@ -146,13 +156,9 @@ async function startServer({ port, hostname, openBrowser }) {
     console.warn(`Port ${targetPort} is in use; starting WebPi on ${resolved.port} instead.`);
   }
 
-  // Replace the published preview-mode secrets with fresh random values so the
-  // previewModeId baked into the npm tarball cannot be used to skip the proxy
-  // (via the x-prerender-revalidate header). Must happen before `next start`.
-  const rotation = rotatePreviewSecrets(nextDir);
-  if (!rotation.ok) {
-    console.warn(getRotationWarning(rotation.reason));
-  }
+  // Fail closed even on loopback: Next caches these files at startup, and a
+  // published previewModeId would defeat the password and origin checks.
+  if (!preparePreviewSecrets(nextDir)) return;
 
   if (!loopbackHostnames.has(hostname)) {
     if (passwordEnabled) {

@@ -23,6 +23,8 @@ const jiti = createJiti(import.meta.url, {
 const { AssistantOutline, ChatMinimapTurnsList, countToolCalls, minimapHasRows } = await jiti.import("./ChatMinimap.tsx");
 const { MarkdownBody } = await jiti.import("./MarkdownBody.tsx");
 const { I18nProvider } = await jiti.import("@/hooks/useI18n");
+const { loadKatex } = await jiti.import("@/lib/markdown");
+await loadKatex();
 
 test("renders math in headings without disabling heading navigation", () => {
   const html = renderToStaticMarkup(
@@ -133,4 +135,28 @@ test("the minimap has rows for loaded turns or turns above the page (#2157)", ()
   assert.equal(minimapHasRows(0, 0), false);
   assert.equal(minimapHasRows(2, 0), true);
   assert.equal(minimapHasRows(0, 3), true);
+});
+
+test("a turn's entry labels show under its prompt, on the desktop preview and the phone list", () => {
+  const turn = (text, labels) => ({ userMessage: { role: "user", content: text }, assistantPreviews: [], scrollTop: 0, toolCount: 0, labels });
+  for (const touch of [false, true]) {
+    const html = renderToStaticMarkup(React.createElement(I18nProvider, null,
+      React.createElement(ChatMinimapTurnsList, {
+        nodes: [
+          { index: 0, topRatio: 0, targetTurn: turn("first prompt", ["start", "result"]) },
+          { index: 1, topRatio: 1, targetTurn: turn("second prompt", []) },
+        ],
+        turnsBefore: 0,
+        activeIndex: null,
+        touch,
+        onEarlier() {},
+        onSelectTurn() {},
+        onSelectAssistant() {},
+        onSelectHeading() {},
+      })));
+    assert.equal((html.match(/data-turn-label=""/g) ?? []).length, 2);
+    assert.ok(html.indexOf("first prompt") < html.indexOf(">start<"));
+    assert.ok(html.indexOf(">result<") < html.indexOf("second prompt"));
+    assert.match(html, /class="label"[^>]*title="Label: start"/);
+  }
 });

@@ -1,7 +1,7 @@
 import type { Content, Link, Parent, Root } from "mdast";
 import type { Element as HastElement, Root as HastRoot, RootContent as HastContent } from "hast";
 import { defaultUrlTransform, type Options as ReactMarkdownOptions } from "react-markdown";
-import rehypeKatex from "rehype-katex";
+import type RehypeKatex from "rehype-katex";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
@@ -132,6 +132,7 @@ function replaceNotPrecededBy(
   notAfter: string,
   pattern: RegExp,
   replace: (match: RegExpExecArray) => string,
+  isBlocked?: (start: number, end: number) => boolean,
 ): string {
   let result = "";
   let copied = 0;
@@ -140,6 +141,7 @@ function replaceNotPrecededBy(
     pattern.lastIndex = index;
     const match = pattern.exec(value);
     if (!match) continue;
+    if (isBlocked?.(index, pattern.lastIndex)) continue;
     result += value.slice(copied, index) + replace(match);
     copied = pattern.lastIndex;
     index = copied - 1;
@@ -500,15 +502,34 @@ function updateInlineCodeMarker(line: string, initialMarkerSize: number): number
 // `\(` … `\)` whose closing backslash is not itself escaped.
 const inlineLatexMathPattern = /\\\(([^`\r\n$]*?[^`\r\n$\\])\\\)/y;
 
-function normalizeInlineLatexMath(line: string): string {
-  if (
-    /^\s{0,3}\[[^\]]+\]:/.test(line) ||
-    /]\s*\(/.test(line) ||
-    /<(?:!--|\/?[A-Za-z][^>]*>)/.test(line) ||
-    /\b(?:https?|file|mailto):/i.test(line)
-  ) {
-    return line;
+function inlineMathProtectedRanges(line: string): Array<[number, number]> {
+  const ranges: Array<[number, number]> = [];
+  for (const match of line.matchAll(/<!--[\s\S]*?-->|<\/?[A-Za-z][^>]*>/g)) {
+    const start = match.index ?? 0;
+    ranges.push([start, start + match[0].length]);
   }
+  for (const match of line.matchAll(/\b(?:https?|file|mailto):[^\s<>]+/gi)) {
+    const start = match.index ?? 0;
+    ranges.push([start, start + match[0].length]);
+  }
+  // Inline link and image destinations, with the escapes and balanced parentheses
+  // inside them: `[label](foo\(bar\))`. One pass, so many brackets stay cheap; a
+  // parenthesis after a space (`[0, 1] (…)`) or never closed makes no link.
+  const open: Array<{ at: number; afterBracket: boolean }> = [];
+  for (let index = 0; index < line.length; index++) {
+    const char = line[index];
+    if (char === "\\") index++;
+    else if (char === "(") open.push({ at: index, afterBracket: line[index - 1] === "]" && line[index - 2] !== "\\" });
+    else if (char === ")") {
+      const start = open.pop();
+      if (start?.afterBracket) ranges.push([start.at, index + 1]);
+    }
+  }
+  return ranges;
+}
+
+function normalizeInlineLatexMath(line: string): string {
+  if (/^\s{0,3}\[[^\]]+\]:/.test(line)) return line;
 
   if (/\b[A-Za-z]:\\/.test(line)) {
     // A map such as \(F:\Sigma\to S^3\) is not a drive path. Check only
@@ -517,8 +538,16 @@ function normalizeInlineLatexMath(line: string): string {
     if (/\b[A-Za-z]:\\/.test(outsideMath)) return line;
   }
 
-  return replaceNotPrecededBy(line, "\\(", "\\", inlineLatexMathPattern, ([match, math]) =>
-    math.trim() ? `$${math}$` : match,
+  const protectedRanges = inlineMathProtectedRanges(line);
+  const isProtected = (start: number, end: number): boolean =>
+    protectedRanges.some(([rangeStart, rangeEnd]) => start < rangeEnd && end > rangeStart);
+  return replaceNotPrecededBy(
+    line,
+    "\\(",
+    "\\",
+    inlineLatexMathPattern,
+    ([match, math]) => (math.trim() ? `$${math}$` : match),
+    isProtected,
   );
 }
 
@@ -891,12 +920,73 @@ function rehypeDisplayMathSource() {
   };
 }
 
+// KaTeX is almost a tenth of the page's JavaScript and most chats hold no formula, so it loads when the
+// first one is rendered. react-markdown runs its plugins synchronously: until KaTeX is there a
+// formula shows its LaTeX, and `onLoaded` tells the component to render again
+// (hooks/useMathPlugins.ts).
+type RenderMath = ReturnType<typeof RehypeKatex>;
+
+let renderMath: RenderMath | null = null;
+let loading: Promise<void> | null = null;
+
+/** Loads KaTeX once; a failed chunk load may be retried. */
+export function loadKatex(): Promise<void> {
+  loading ??= import("rehype-katex").then(
+    (katex) => {
+      // The plugin sets `throwOnError` itself: a formula KaTeX rejects shows as its error text.
+      renderMath = katex.default({ strict: false });
+    },
+    (error: unknown) => {
+      loading = null;
+      throw error;
+    },
+  );
+  return loading;
+}
+
+// The classes rehype-katex renders: remark-math's two, and a ```math fence's.
+const MATH_CLASSES = ["language-math", "math-display", "math-inline"];
+
+function isMath(element: HastElement): boolean {
+  const classes = element.properties.className;
+  return Array.isArray(classes) && MATH_CLASSES.some((name) => classes.includes(name));
+}
+
+/** Puts each formula's LaTeX in its place as plain text; false when the tree has none. */
+function showMathSource(parent: HastRoot | HastElement): boolean {
+  let found = false;
+  parent.children.forEach((child, index) => {
+    if (child.type !== "element") return;
+    const only = child.tagName === "pre" && child.children.length === 1 ? child.children[0] : null;
+    const math = only?.type === "element" && isMath(only) ? only : isMath(child) ? child : null;
+    if (!math) {
+      found = showMathSource(child) || found;
+      return;
+    }
+    found = true;
+    parent.children[index] = { type: "element", tagName: "span", properties: { dir: "ltr" }, children: math.children };
+  });
+  return found;
+}
+
+/** rehype-katex, once it is loaded. */
+export function rehypeMath({ onLoaded }: { onLoaded?: () => void } = {}) {
+  return (tree: HastRoot, file: Parameters<RenderMath>[1]): void => {
+    if (renderMath) {
+      renderMath(tree, file);
+      return;
+    }
+    if (!showMathSource(tree)) return;
+    loadKatex().then(onLoaded, () => { /* Stays LaTeX; the next render with a formula retries. */ });
+  };
+}
+
 export const markdownRehypePlugins: ReactMarkdownOptions["rehypePlugins"] = [
   rehypeRaw,
   ...markdownSanitizePlugins,
   rehypeMatchClobberedIds,
   rehypeDisplayMathSource,
-  [rehypeKatex, { throwOnError: false, strict: false }],
+  rehypeMath,
 ];
 
 /** GitHub's heading slugs for `#fragment` links, as a data attribute: two rendered documents never share an id. */
@@ -929,12 +1019,12 @@ export const markdownDocumentRehypePlugins: ReactMarkdownOptions["rehypePlugins"
   ...markdownSanitizePlugins,
   markdownHeadingAnchors,
   rehypeDisplayMathSource,
-  [rehypeKatex, { throwOnError: false, strict: false }],
+  rehypeMath,
 ];
 
 export const markdownPreviewRehypePlugins: ReactMarkdownOptions["rehypePlugins"] = [
   rehypeRaw,
   ...markdownSanitizePlugins,
   rehypeMatchClobberedIds,
-  [rehypeKatex, { throwOnError: false, strict: false }],
+  rehypeMath,
 ];

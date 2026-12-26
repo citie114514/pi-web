@@ -14,6 +14,8 @@ import {
   preferUserProjectCommandExtensions,
 } from "./project-command-env";
 import { cacheSessionPath, catalogFirstMessage, getLatestModelChange, invalidateSessionListCache, invalidateSessionManagerCache, invalidateSessionPathCache, resolveSessionPath } from "./session-reader";
+import { isBlankUserMessage } from "./message-display";
+import { sessionNotificationTitle } from "./session-fork-name";
 import { realPathOrResolved } from "./paths";
 import { getProjectTrustStatus, projectTrustReloadOptions } from "./project-trust";
 import { notifySessionComplete, notifySessionWaiting } from "./web-push";
@@ -436,6 +438,20 @@ function runtimeMessageText(entry: SessionMessageEntry): string {
     .join(" ");
 }
 
+/**
+ * A live session's title for its pushes, as its sidebar row has it once the file is listed: `name`,
+ * else the first user message with text (scanSessionFileInfo()), a skill expansion as its command.
+ */
+export function runtimeNotificationTitle(name: string | undefined, manager: Pick<SessionManager, "getEntries">): string | undefined {
+  if (name) return sessionNotificationTitle({ name });
+  for (const entry of manager.getEntries()) {
+    if (entry.type !== "message" || entry.message.role !== "user") continue;
+    const text = runtimeMessageText(entry);
+    if (text.trim()) return sessionNotificationTitle({ firstMessage: catalogFirstMessage(text) });
+  }
+  return undefined;
+}
+
 function runtimeMessageActivityMs(entry: SessionMessageEntry): number | undefined {
   if (entry.message.role !== "user" && entry.message.role !== "assistant") return undefined;
   if (typeof entry.message.timestamp === "number") return entry.message.timestamp;
@@ -478,7 +494,7 @@ export function getRpcSessionInfos(options: { includeTransient?: boolean } = {})
     const header = manager.getHeader();
     const entries = manager.getEntries();
     const messages = entries.filter((entry): entry is SessionMessageEntry => entry.type === "message");
-    const firstUserMessage = messages.find((entry) => entry.message.role === "user");
+    const firstUserMessage = messages.find((entry) => entry.message.role === "user" && !isBlankUserMessage(entry.message));
     const sessionFile = manager.getSessionFile() ?? session.sessionFile;
     const persisted = Boolean(sessionFile && existsSync(sessionFile));
     const subagent = readSubagentRun(entries, header?.id ?? session.sessionId, sessionFile ?? "");
@@ -1113,13 +1129,13 @@ export async function startRpcSession(
       rememberWebCards: !chatOnly && !subagentResources && !isSideChat,
       exactSystemPrompt,
       chatOnly,
-      onAgentRunComplete: (completedSessionId, sessionName) => {
-        void notifySessionComplete(completedSessionId, sessionName).catch((error) => {
+      onAgentRunComplete: (completedSessionId, sessionName, failed) => {
+        void notifySessionComplete(completedSessionId, runtimeNotificationTitle(sessionName, inner.sessionManager), failed).catch((error) => {
           console.error("[pi-web] failed to send completion push:", error instanceof Error ? error.message : error);
         });
       },
       onAwaitingInput: (waitingSessionId, sessionName, requestId, message) => {
-        void notifySessionWaiting(waitingSessionId, sessionName, requestId, message).catch((error) => {
+        void notifySessionWaiting(waitingSessionId, runtimeNotificationTitle(sessionName, inner.sessionManager), requestId, message).catch((error) => {
           console.error("[pi-web] failed to send waiting push:", error instanceof Error ? error.message : error);
         });
       },
