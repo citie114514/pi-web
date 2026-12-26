@@ -1,0 +1,12 @@
+merge(上游): 合并 agegr/pi-web 39 个提交（v0.24.0，pi 1.11.0）
+
+冲突 4 处：
+- package.json：保留 webpi 名称/description/homepage，版本 0.24.0
+- package-lock.json：以上游锁文件为基准补本分支 devDependencies
+- README.md：采纳上游文案（新增阿拉伯语 UI），品牌词换回 WebPi
+- components/AppShell.tsx：两边 import 都保留（本分支的 desktop-bridge +
+  上游新增的通知偏好 useNotificationPreferences）
+- .github/workflows/windows-app.yml：上游又带回，移除（构建上游原生 app，
+  与 WebPi Desktop 无关）
+
+验证：构建 exit 0；eslint 干净；tsc exit 0
