@@ -11,8 +11,9 @@ name: Upstream sync
 # run the build, the tests, and the desktop smoke check first.
 on:
   schedule:
-    # Mondays at 03:00 UTC.
-    - cron: "0 3 * * 1"
+    # Daily at 03:00 UTC: a new upstream version is seen within a day instead of
+    # waiting for the next Monday. Conflicts still open one rolling issue.
+    - cron: "0 3 * * *"
   workflow_dispatch:
 
 permissions:

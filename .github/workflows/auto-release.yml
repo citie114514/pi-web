@@ -1,0 +1,59 @@
+name: Auto release
+
+# Tags a main commit whose package.json version has no release yet, then lets
+# Desktop (desktop-release.yml) build and publish the installers from that tag.
+#
+# Runs only after CI succeeded on a push to main, so a merge that is not green
+# never produces a tag. A version that already has a v<version>-webpi.* tag is
+# left alone: a partial release is retried by hand (a failed platform gets the
+# next suffix), not by re-tagging under the workflow's feet.
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: auto-release
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    name: Tag a new version
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # For a workflow_run event this is the commit CI tested.
+          ref: ${{ github.event.workflow_run.head_sha || 'main' }}
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.19.0
+
+      - name: Tag when the version is new
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          version=$(node -p "require('./package.json').version")
+          echo "package.json version: $version"
+
+          git fetch --tags --force origin
+          if git tag --list "v${version}-webpi.*" | grep -q .; then
+            echo "v${version}-webpi.* already exists; nothing to tag."
+            exit 0
+          fi
+
+          tag="v${version}-webpi.1"
+          git tag -a "$tag" -m "WebPi Desktop ${version}（CI 通过后自动发布）"
+          git push origin "$tag"
+          echo "Tagged $tag at $(git rev-parse --short HEAD)"
