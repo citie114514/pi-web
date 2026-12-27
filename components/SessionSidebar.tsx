@@ -103,6 +103,7 @@ import { focusIfLost, type FocusDocument } from "@/lib/stacked-dialog";
 import { RUNNING_SESSIONS_POLL_MS, sameIdsOr, useSessionCatalog } from "@/hooks/useSessionCatalog";
 import { useWorktreeListing } from "@/hooks/useWorktreeListing";
 import { useCustomProjectPath } from "@/hooks/useCustomProjectPath";
+import { NEW_SESSION_SHORTCUT } from "@/hooks/useKeyboardShortcuts";
 import { useDropReadMarks } from "@/hooks/useDropReadMarks";
 import {
   applyUnreadMarksStorageEvent,
@@ -144,6 +145,7 @@ import {
   FolderPlusIcon,
   FileIcon,
   MessageIcon,
+  CopyIcon,
   MoreIcon,
   ForkIcon,
   OpenInNewTabIcon,
@@ -158,6 +160,7 @@ import {
   TrashIcon,
   UploadIcon,
 } from "./SidebarIcons";
+import { copyText } from "@/lib/clipboard";
 import { errorMessage } from "@/lib/errors";
 
 interface FileManagerAvailability {
@@ -370,6 +373,7 @@ const SIDEBAR_HEADER_HEIGHT = 36;
 const MENU_ICONS: Record<SidebarMenuIcon, ReactNode> = {
   "open-new-tab": <OpenInNewTabIcon />,
   message: <MessageIcon />,
+  copy: <CopyIcon />,
   pin: <PinIcon />,
   "pin-off": <PinOffIcon />,
   pencil: <PencilIcon />,
@@ -563,7 +567,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   const [sessionSearchQuery, setSessionSearchQuery] = useState("");
   const [changesCount, setChangesCount] = useState(0);
   const [changesCollapsed, setChangesCollapsed] = useState(true);
-  const [showIgnoredFiles, setShowIgnoredFiles] = useState(false);
+  const [showIgnoredFiles, setShowIgnoredFiles] = useState(() => loadShowIgnoredFiles());
   const [explorerRefreshDone, setExplorerRefreshDone] = useState(false);
   const [fileManager, setFileManager] = useState<FileManagerAvailability | null>(null);
   // This browser's unread markers, each dated on the server's clock (lib/unread-markers.ts).
@@ -586,14 +590,15 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   // shown alone. Both layouts render the same elements in the same order,
   // only attributes and a few rows of their own differ, so a switch (the
   // setting, the phone breakpoint) never remounts the explorer, the tree or
-  // the picker. The tab, the folded section, the group choices and the
-  // pinned section start as the server renders them and are restored from
-  // browser storage after hydration; the layout's choice is read the same
-  // way (useFilesPlacement's server snapshot).
+  // the picker. The tab, the folds and the list's mode are read from browser
+  // storage by the first render, which is the browser's own (the server sends
+  // the page empty, app/page.tsx): put back by a mount effect they would come
+  // late, after the list on a slow load, since React runs what a mount effect
+  // sets there at its idle priority.
   const filesPlacement = useFilesPlacement();
   const stacked = !isMobile && filesPlacement === "below";
-  const [sidebarTab, setSidebarTab] = useState<SidebarTab>("sessions");
-  const [filesCollapsed, setFilesCollapsed] = useState(false);
+  const [sidebarTab, setSidebarTab] = useState<SidebarTab>(() => loadSidebarTab());
+  const [filesCollapsed, setFilesCollapsed] = useState(() => loadFilesCollapsed());
   const sessionsTabRef = useRef<HTMLButtonElement>(null);
   const filesTabRef = useRef<HTMLButtonElement>(null);
   const sessionsPanelRef = useRef<HTMLDivElement>(null);
@@ -603,19 +608,16 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   // open for the page after they stopped being current (keepOutgoingGroupOpen;
   // never saved), how many families "show more" has revealed per group
   // (SHOW_MORE_STEP a click), the pinned section, the archive view.
-  const [groupExpansion, setGroupExpansion] = useState<Readonly<Record<string, boolean>>>({});
+  const [groupExpansion, setGroupExpansion] = useState<Readonly<Record<string, boolean>>>(() => loadGroupExpansion());
   const [keptOpenGroups, setKeptOpenGroups] = useState<ReadonlySet<string>>(() => new Set());
   const [moreShown, setMoreShown] = useState<Readonly<Record<string, number>>>({});
-  const [pinnedCollapsed, setPinnedCollapsed] = useState(false);
+  const [pinnedCollapsed, setPinnedCollapsed] = useState(() => loadPinnedCollapsed());
   // The list by project (groups) or by date across projects, and the date
   // sections folded there; both per browser.
-  const [listMode, setListMode] = useState<SidebarListMode>("projects");
-  const [recentCollapsed, setRecentCollapsed] = useState<readonly RecentSection[]>([]);
-  // True once the mount effect below has put the browser's folds back: set
-  // in the same batch, so a render that has it has them too.
-  const [sidebarPrefsRestored, setSidebarPrefsRestored] = useState(false);
+  const [listMode, setListMode] = useState<SidebarListMode>(() => loadListMode());
+  const [recentCollapsed, setRecentCollapsed] = useState<readonly RecentSection[]>(() => loadRecentCollapsed());
   // The archive view's folded projects, per browser (lib/sidebar-prefs.ts).
-  const [archiveCollapsed, setArchiveCollapsed] = useState<readonly string[]>([]);
+  const [archiveCollapsed, setArchiveCollapsed] = useState<readonly string[]>(() => loadArchiveCollapsed());
   const [archiveView, setArchiveViewState] = useState(false);
   // The fold and the archive view move (hooks/useSidebarMotion.ts): only
   // when the user folds or goes in or out, never on a restore, a drag, keys,
@@ -707,8 +709,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     focusAfterCommitRef.current = null;
     if (target) focusIfLost(document, target());
   }, [focusRequest]);
-  // The picker gives focus back to its opener; a group's "+", hidden once the
-  // pointer has left its row, gives it to the row's toggle, as the group's menu does.
+  // The picker gives focus back to its opener, as a menu does.
   const focusOpenerAfterCommit = useCallback((target: () => HTMLElement | null) => {
     focusAfterCommit(() => menuFocusReturnTarget(target()));
   }, [focusAfterCommit]);
@@ -886,27 +887,9 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     return () => observer.disconnect();
   }, [reclampFilesHeight, stacked]);
 
-  // Browser storage is unavailable during server rendering. Restore the
-  // sidebar preferences after hydration: read in a state initializer, a saved
-  // Files tab would make the first client render differ from the server's
-  // HTML (a hydration error, and the server markup thrown away). The group
-  // choices load before the retired keys go: the old ones move to v2 then.
-  useEffect(() => {
-    const tab = loadSidebarTab();
-    if (tab !== "sessions") setSidebarTab(tab);
-    const groups = loadGroupExpansion();
-    if (Object.keys(groups).length > 0) setGroupExpansion(groups);
-    if (loadPinnedCollapsed()) setPinnedCollapsed(true);
-    if (loadListMode() === "recent") setListMode("recent");
-    const recentFolds = loadRecentCollapsed();
-    if (recentFolds.length > 0) setRecentCollapsed(recentFolds);
-    const archiveFolds = loadArchiveCollapsed();
-    if (archiveFolds.length > 0) setArchiveCollapsed(archiveFolds);
-    if (loadFilesCollapsed()) setFilesCollapsed(true);
-    if (loadShowIgnoredFiles()) setShowIgnoredFiles(true);
-    setSidebarPrefsRestored(true);
-    forgetRetiredSidebarKeys();
-  }, []);
+  // After the first render has read the group choices: the retired key's go
+  // to v2 there.
+  useEffect(() => forgetRetiredSidebarKeys(), []);
 
   // Only the server can raise a file-manager window, and only when the browser
   // runs on that same machine. Ask it once so the button can pick the right
@@ -1909,7 +1892,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     }
     const sessionId = openRevealRef.current;
     // What the tree waits for before it shows rows (treeLoading below), the folds, the tree on the page.
-    if (!sessionId || loading || !uiStateLoaded || !sidebarPrefsRestored || !mainTreeShown) return;
+    if (!sessionId || loading || !uiStateLoaded || !mainTreeShown) return;
     openRevealRef.current = null;
     const focus = openRevealFocusRef.current;
     openRevealFocusRef.current = null;
@@ -1948,7 +1931,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
       block: "nearest",
       ...(focus?.sessionId === sessionId ? { takeFocusFrom: focus.takeFocusFrom } : {}),
     });
-  }, [selectedSessionId, allSessions, uiState, runningSessionIds, shownGroupExpansion, groupExpansion, pinnedCollapsed, listMode, recentList, recentCollapsed, loading, uiStateLoaded, sidebarPrefsRestored, mainTreeShown, saveGroupChoices]);
+  }, [selectedSessionId, allSessions, uiState, runningSessionIds, shownGroupExpansion, groupExpansion, pinnedCollapsed, listMode, recentList, recentCollapsed, loading, uiStateLoaded, mainTreeShown, saveGroupChoices]);
 
   // Fork (the row menu's F): the server copies the family's current branch
   // into a new session beside it (POST /api/sessions/[id]/fork) and leaves
@@ -2049,6 +2032,12 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     switch (id) {
       case "open-new-tab": openFamilyInNewTab(family); break;
       case "insert-into-chat": onInsertSessionReference?.(family.root); break;
+      case "copy-id":
+        void copyText(family.root.id).then(
+          () => showToast(t("session.copied")),
+          (error) => showToast(errorMessage(error)),
+        );
+        break;
       case "pin": setFamilyPinned(family, true); break;
       case "unpin": setFamilyPinned(family, false); break;
       case "rename": startRename(family); break;
@@ -2804,8 +2793,11 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
           onClick={(event) => handleNewSession(event.currentTarget)}
           disabled={!newSessionCwd}
           title={newSessionCwd
-            ? t(newSessionCwdGone ? "sidebar.newSessionFolderGone" : "sidebar.newSessionTitle", { path: newSessionCwd })
+            ? newSessionCwdGone
+              ? t("sidebar.newSessionFolderGone", { path: newSessionCwd })
+              : `${t("sidebar.newSessionTitle", { path: newSessionCwd })} (${NEW_SESSION_SHORTCUT})`
             : t("sidebar.selectProject")}
+          aria-keyshortcuts="Control+Alt+N"
         >
           <PlusIcon size={12} />
           <span className="sidebar-new-label">{t("sidebar.new")}</span>
