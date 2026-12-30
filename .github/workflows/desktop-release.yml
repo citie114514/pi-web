@@ -1,15 +1,21 @@
 name: Desktop
 
-# Builds the WebPi desktop application for Windows, Linux, and macOS.
+# Builds the WebPi desktop application for Windows only.
 #
-# Every platform produces an installer and a portable archive:
-#   Windows  WebPi-Setup-<version>-x64.exe      + WebPi-Portable-<version>-x64.exe + *-portable.zip
-#   Linux    WebPi-<version>-linux-<arch>.AppImage / .deb + *-portable.zip
-#   macOS    WebPi-Setup-<version>-<arch>.dmg   + *-portable.zip
+# Windows produces an installer and a portable archive:
+#   WebPi-Desktop-Setup-<version>-x64.exe     (NSIS, per-user install)
+#   WebPi-Desktop-Portable-<version>-x64.exe  (single file)
+#   WebPi-Desktop-<version>-win-x64-portable.zip
+#
+# Linux and macOS were dropped on purpose. The Linux runners worked, but the
+# macOS arm64 pool kept coming back unavailable ("The job was not acquired by
+# Runner of type hosted") and every attempt lost the dmg/zip, stalling the whole
+# release. This is a single-user build; Windows is where it is used, so one
+# reliable platform beats three where two are flaky.
 #
 # Portable archives keep their settings inside the extracted folder (see
-# desktop/portable.js). Signing is not configured, so Windows SmartScreen and
-# macOS Gatekeeper warn on first launch; see docs/webpi-desktop.md.
+# desktop/portable.js). Signing is not configured, so Windows SmartScreen
+# warns on first launch; see docs/webpi-desktop.md.
 
 on:
   workflow_dispatch:
@@ -33,52 +39,9 @@ concurrency:
 
 jobs:
   build:
-    name: ${{ matrix.name }}
-    runs-on: ${{ matrix.runner }}
+    name: Windows x64
+    runs-on: windows-latest
     timeout-minutes: 60
-    # A macOS runner outage ("The job was not acquired by Runner of type hosted")
-    # must not block the Windows and Linux release, so the macOS entry is
-    # optional; the release job below checks that the required platforms built.
-    continue-on-error: ${{ matrix.optional == true }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: Windows x64
-            runner: windows-latest
-            args: --win
-            arch: x64
-            unpacked: win-unpacked
-          - name: Linux x64
-            runner: ubuntu-22.04
-            args: --linux --x64
-            arch: x64
-            unpacked: linux-unpacked
-          - name: Linux arm64
-            runner: ubuntu-22.04-arm
-            args: --linux --arm64
-            arch: arm64
-            unpacked: linux-arm64-unpacked
-          # macOS is split by architecture on purpose. One job building both
-          # architectures loses *everything* when a runner is scarce, and the
-          # arm64 pool is the one that queues: "Due to capacity constraints,
-          # jobs targeting macOS arm64 runners may experience longer queue
-          # times". Split, an unavailable arm64 runner only costs the arm64
-          # artifacts, and the Intel image (macos-15-intel) usually still ships
-          # a dmg. macos-14 is retired and must not be used: it answers
-          # "The configuration 'macos-14-arm64-us-default' is not supported".
-          - name: macOS x64
-            runner: macos-15-intel
-            args: --mac --x64
-            arch: x64
-            unpacked: mac
-            optional: true
-          - name: macOS arm64
-            runner: macos-15
-            args: --mac --arm64
-            arch: arm64
-            unpacked: mac-arm64
-            optional: true
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -91,31 +54,26 @@ jobs:
       - name: Package the desktop application
         # --publish never: this workflow uploads artifacts and only the release
         # job below creates a release.
-        run: npx electron-builder ${{ matrix.args }} --publish never
+        run: npx electron-builder --win --publish never
       - name: Assemble portable archives
         env:
-          # Authoritative architecture for the archive name. On the macOS job two
-          # architectures are built at once, so the name comes from the folder.
-          WEBPI_PORTABLE_ARCH: ${{ matrix.arch }}
+          # The archive name's architecture; the Windows build makes only x64.
+          WEBPI_PORTABLE_ARCH: x64
         run: node desktop/make-portable.mjs
       - name: Smoke-test the packaged application
         # Proves the artifact actually boots and serves its own service on this
         # platform, not just that electron-builder produced files. The script
         # locates the artifact by wildcard, so renaming the product does not
-        # break it (and the matrix stays plain scalars — multi-line matrix
-        # values stopped the workflow from being scheduled at all).
+        # break it.
         shell: bash
         env:
           WEBPI_DESKTOP_SMOKE: "1"
         run: bash desktop/smoke-packaged.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: webpi-desktop-${{ matrix.name }}
+          name: webpi-desktop-windows-x64
           path: |
             release/*.exe
-            release/*.dmg
-            release/*.AppImage
-            release/*.deb
             release/*.zip
             release/portable/*.zip
             release/portable/SHA256SUMS.txt
@@ -125,23 +83,19 @@ jobs:
   release:
     name: Publish release
     needs: build
-    # !cancelled() keeps this job alive when only the optional macOS build
-    # failed; the first step then refuses to publish without Windows/Linux.
-    if: startsWith(github.ref, 'refs/tags/') && !cancelled()
+    if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
           merge-multiple: true
-      - name: Require the platforms that must ship
+      - name: Require the installer to be present
         run: |
-          missing=0
-          ls artifacts/*.exe >/dev/null 2>&1 || { echo "::error::Windows installer is missing"; missing=1; }
-          ls artifacts/*.AppImage >/dev/null 2>&1 || { echo "::error::Linux AppImage is missing"; missing=1; }
-          ls artifacts/*.deb >/dev/null 2>&1 || { echo "::error::Linux deb is missing"; missing=1; }
-          if [ "$missing" -eq 1 ]; then exit 1; fi
-          ls artifacts/*.dmg >/dev/null 2>&1 || echo "::warning::No macOS artifacts (the macOS runner was unavailable); publishing the rest"
+          if ! ls artifacts/*.exe >/dev/null 2>&1; then
+            echo "::error::The Windows installer is missing from the build artifacts."
+            exit 1
+          fi
       - name: Flatten the downloaded artifacts
         run: |
           cd artifacts
@@ -157,16 +111,13 @@ jobs:
           # Each platform job uploads its own SHA256SUMS.txt; they collide here,
           # so the combined file is recomputed over every published artifact.
           rm -f SHA256SUMS.txt
-          find . -maxdepth 1 -type f \( -name '*.exe' -o -name '*.dmg' -o -name '*.AppImage' -o -name '*.deb' -o -name '*.zip' \) -print0 \
+          find . -maxdepth 1 -type f \( -name '*.exe' -o -name '*.zip' \) -print0 \
             | sort -z | xargs -0 sha256sum | tee SHA256SUMS.txt
       - uses: softprops/action-gh-release@v2
         with:
           name: WebPi Desktop ${{ github.ref_name }}
           files: |
             artifacts/*.exe
-            artifacts/*.dmg
-            artifacts/*.AppImage
-            artifacts/*.deb
             artifacts/*.zip
             artifacts/SHA256SUMS.txt
           fail_on_unmatched_files: false

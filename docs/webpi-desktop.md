@@ -128,14 +128,16 @@ both the menu bar and the bridge exist in a build.
 | Platform | Installer | Portable |
 | --- | --- | --- |
 | Windows x64 | `WebPi-Desktop-Setup-<version>-x64.exe` (NSIS, per-user install) | `WebPi-Desktop-Portable-<version>-x64.exe` (single file) and `WebPi-Desktop-<version>-win-x64-portable.zip` |
-| Linux x64 | `WebPi-Desktop-<version>-linux-x86_64.AppImage`, `WebPi-Desktop-<version>-linux-amd64.deb` | `WebPi-Desktop-<version>-linux-x64-portable.zip` |
-| Linux arm64 | `WebPi-Desktop-<version>-linux-arm64.AppImage`, `WebPi-Desktop-<version>-linux-arm64.deb` | `WebPi-Desktop-<version>-linux-arm64-portable.zip` |
-| macOS x64 / arm64 | `WebPi-Desktop-Setup-<version>-<arch>.dmg` | `WebPi-Desktop-<version>-mac-<arch>-portable.zip` |
+
+Only Windows is published. Linux and macOS targets remain in the electron-builder
+config (`npm run desktop:dist:linux` / `:mac` still work locally), but the release
+workflow does not build them: the macOS arm64 runner kept answering "The job was
+not acquired by Runner of type hosted", losing the dmg/zip on every attempt and
+stalling the release. This is a single-user build, so one reliable platform is
+enough.
 
 `SHA256SUMS.txt` accompanies the portable archives; the release workflow writes
-a combined one for every published file. Electron-builder spells the Linux x64
-architecture `x86_64` for AppImage and `amd64` for deb, while the portable
-archives use `x64`; the same build is meant either way.
+a combined one for every published file.
 
 ### Portable mode
 
@@ -194,10 +196,9 @@ own folder. Point it at `release\win-unpacked\WebPi.exe` rather than the
 single-file portable: the portable unpacks its whole tree to a temporary folder
 on every launch, so it starts noticeably slower.
 
-`.github/workflows/desktop-release.yml` builds Windows x64, Linux x64/arm64, and
-macOS x64/arm64 on the matching runners, starts each packaged artifact to verify
-it boots, uploads the artifacts, and publishes a GitHub Release with every
-archive plus `SHA256SUMS.txt`.
+`.github/workflows/desktop-release.yml` builds Windows x64 on `windows-latest`,
+starts the packaged artifact to verify it boots, uploads it, and publishes a
+GitHub Release with the installer, the portable build, and `SHA256SUMS.txt`.
 
 The workflow runs on a `v*` tag, on pull requests that touch the desktop shell or
 the build config, and on demand. To cut a release:
